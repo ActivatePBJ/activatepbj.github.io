@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Cleaning Supplies · Activate PBJ</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <style>
   :root{
     --navy:#0b1033; --navy2:#141a4d; --card:#171d55; --line:rgba(255,255,255,.09);
@@ -93,6 +94,28 @@
   .toast.show{opacity:1}
   .demo{background:rgba(245,158,11,.15);color:var(--low);text-align:center;font-size:12px;padding:6px}
   .hidden{display:none!important}
+  /* QR take screen */
+  .take .big{font-size:56px}
+  .take .qty{justify-content:center;margin:14px 0;gap:14px}
+  .take .qty button{width:52px;height:52px;font-size:26px}
+  .take .qty .val{font-size:34px;min-width:80px}
+  .take .go{width:100%;padding:14px;font-size:17px}
+  /* QR label sheet */
+  #qrView{max-width:1000px;margin:0 auto;padding:16px}
+  .qrbar{display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+  .labels{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .label{background:#fff;color:#111;border-radius:12px;padding:12px;text-align:center;border:2px dashed #c7cbe0;break-inside:avoid;page-break-inside:avoid}
+  .label svg{width:150px;height:150px;display:block;margin:6px auto}
+  .label .ln{font-weight:800;font-size:15px}
+  .label .ls{font-size:11px;color:#555}
+  .label .li{font-size:26px}
+  @media print{
+    body{background:#fff}
+    .noprint,#demoBanner{display:none!important}
+    #qrView{padding:0;max-width:none}
+    .labels{gap:6mm}
+    .label{border:1px dashed #999}
+  }
   @media(max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}.title{font-size:16px}}
 </style>
 </head>
@@ -159,6 +182,7 @@
         <select id="catFilter" onchange="renderStock()"><option value="">All categories</option></select>
         <button class="primary" onclick="openItem()">+ Add item</button>
         <button class="ghost" onclick="shareLow()">📋 Copy low list</button>
+        <button class="ghost" onclick="showQR()">🖨️ Print QR codes</button>
       </div>
       <div class="list" id="stockList"></div>
     </div>
@@ -185,6 +209,21 @@
     </div>
   </main>
 </section>
+
+<!-- QR label sheet -->
+<section id="qrView" class="hidden">
+  <div class="qrbar noprint">
+    <button class="ghost" onclick="hideQR()">← Back</button>
+    <button class="primary" onclick="window.print()">🖨️ Print</button>
+    <span class="who">Print, cut, and stick each label on the item's shelf or bottle. Staff scan it with the phone camera to take stock.</span>
+  </div>
+  <div class="labels" id="labels"></div>
+</section>
+
+<!-- Take (opened by scanning an item's QR) -->
+<div class="modal" id="takeModal">
+  <div class="box take wash" id="takeBox"></div>
+</div>
 
 <!-- Item modal -->
 <div class="modal" id="itemModal">
@@ -380,11 +419,14 @@ function changeName(){
 }
 function show(id){ ["loginView","appView"].forEach(v => document.getElementById(v).classList.toggle("hidden", v!==id)); }
 
+const TAKE_ID = new URLSearchParams(location.search).get("take");
+let takeShown = false;
 async function enterApp(){
   show("appView");
   document.getElementById("whoAmI").textContent = me.email.split("@")[0];
   if (enterApp.started) return; enterApp.started = true;
   await refresh();
+  if (TAKE_ID && !takeShown){ takeShown = true; openTake(TAKE_ID); }
   setInterval(refresh, 60000);
 }
 async function refresh(){
@@ -600,11 +642,74 @@ async function confirmReceive(){
   } catch(e){ toast("Failed: " + (e.message||e)); }
 }
 
+/* ---- QR: take stock by scanning ---- */
+let takeId = null, takeN = 1;
+function itemUrl(id){ return location.origin + location.pathname + "?take=" + encodeURIComponent(id); }
+function openTake(id){
+  try { history.replaceState(null, "", location.pathname); } catch(e){}
+  const it = items.find(x => x.id===id);
+  if (!it){ toast("This item was removed from the list."); return; }
+  takeId = id; takeN = 1; drawTake();
+  openModal("takeModal");
+}
+function drawTake(){
+  const it = items.find(x => x.id===takeId), q = Number(it.qty);
+  const box = document.getElementById("takeBox");
+  if (q <= 0){
+    const r = openReqFor(it.id);
+    box.innerHTML = `<div class="big">${esc(it.icon||"🧴")}</div><h2>${esc(it.name)}</h2>
+      <p class="who" style="color:var(--out);margin:8px 0">❗ Out of stock (0 ${esc(it.unit)})</p>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">
+        ${r ? `<p class="who">Restock already ${esc(r.status.toLowerCase())}.</p>` : `<button class="pink go" onclick="closeModal('takeModal');openReq('${it.id}')">🔔 Request restock</button>`}
+        <button class="ghost" onclick="closeModal('takeModal')">Close</button></div>`;
+    return;
+  }
+  takeN = Math.min(Math.max(1, takeN), q);
+  box.innerHTML = `<div class="big">${esc(it.icon||"🧴")}</div><h2>${esc(it.name)}</h2>
+    <p class="who">In stock: <b>${q} ${esc(it.unit)}</b> · taking as <b>${esc(me.email)}</b></p>
+    <div class="qty"><button onclick="takeStep(-1)">−</button><div class="val">${takeN}<small>${esc(it.unit)}</small></div><button onclick="takeStep(1)">+</button></div>
+    <button class="primary go" onclick="confirmTake()">✅ Take ${takeN}</button>
+    <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal('takeModal')">Cancel</button>`;
+}
+function takeStep(d){ takeN += d; drawTake(); }
+async function confirmTake(){
+  const it = items.find(x => x.id===takeId), n = takeN, left = Math.max(0, Number(it.qty) - n);
+  const box = document.getElementById("takeBox");
+  box.innerHTML = `<div class="big">⏳</div><p class="who">Saving…</p>`;
+  await changeQty(it.id, left, "Taken (QR scan)");
+  const now = items.find(x => x.id===takeId) || it, s = status(now), r = openReqFor(now.id);
+  box.innerHTML = `<div class="big">✅</div><h2>Took ${n} ${esc(it.unit)}</h2>
+    <p class="who">${esc(it.name)} · <b>${Number(now.qty)}</b> left</p>
+    ${s!=="ok" && !r ? `<p class="who" style="color:var(--low);margin-top:8px">${s==="out"?"Now OUT of stock":"Running low"}, please request a restock.</p>
+      <button class="pink go" style="margin-top:10px" onclick="closeModal('takeModal');openReq('${now.id}')">🔔 Request restock</button>` : ""}
+    <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal('takeModal')">Done</button>`;
+}
+
+/* ---- QR label sheet ---- */
+function showQR(){
+  if (typeof qrcode === "undefined") return toast("QR tool did not load. Check internet and refresh.");
+  const list = items.slice().sort((a,b) => (a.category||"").localeCompare(b.category||"") || a.name.localeCompare(b.name));
+  document.getElementById("labels").innerHTML = list.map(i => {
+    const q = qrcode(0, "M"); q.addData(itemUrl(i.id)); q.make();
+    return `<div class="label"><div class="li">${esc(i.icon||"🧴")}</div><div class="ln">${esc(i.name)}</div>
+      ${q.createSvgTag({cellSize:4, margin:2, scalable:true})}
+      <div class="ls">📷 Scan to TAKE · Activate PBJ</div></div>`;
+  }).join("");
+  document.getElementById("appView").classList.add("hidden");
+  document.getElementById("qrView").classList.remove("hidden");
+  window.scrollTo(0,0);
+}
+function hideQR(){
+  document.getElementById("qrView").classList.add("hidden");
+  document.getElementById("appView").classList.remove("hidden");
+}
+
 /* ---- Weekly cloth wash reminder (shared for all staff) ---- */
 function weekStart(d){ const x = new Date(d); const day = x.getDay(); x.setHours(0,0,0,0); x.setDate(x.getDate() - (day===0 ? 6 : day-1)); return x; }
 function checkWash(){
   const now = new Date(), day = now.getDay();
   if (washSnoozed || ![1,2,3].includes(day)) return;
+  if (TAKE_ID && !takeShown) return;
   if (!items.some(i => /cloth/i.test(i.name))) return;
   if (lastWash && new Date(lastWash.at) >= weekStart(now)) return;
   if (document.querySelector(".modal.show")) return;
