@@ -91,7 +91,8 @@
 
 <!-- =========================================================
      SETUP: paste the SAME Supabase URL + anon key used by the
-     Billing app (Supabase > Project Settings > API).
+     Billing app (Supabase > Connect, or Project Settings > API Keys).
+     No staff login: staff type their name once (saved on their phone).
      Leave empty to try the page in DEMO mode (saves on this device only).
      ========================================================= -->
 <script>
@@ -101,14 +102,13 @@
 
 <div id="demoBanner" class="demo hidden">DEMO MODE — data saves on this device only. Add Supabase keys to go live.</div>
 
-<!-- Login -->
+<!-- Name screen (no login) -->
 <section id="loginView" class="hidden">
   <div class="login">
     <div class="title" style="margin-bottom:6px"><span>Cleaning Supplies</span></div>
-    <div class="who">Log in with your Activate work email (same as Billing).</div>
-    <label>Email</label><input id="lgEmail" type="email" autocomplete="username">
-    <label>Password</label><input id="lgPass" type="password" autocomplete="current-password">
-    <button class="primary" style="width:100%;margin-top:16px" onclick="doLogin()">Log in</button>
+    <div class="who">Type your name. It's saved on this phone, so you only do this once.</div>
+    <label>Your name</label><input id="lgName" placeholder="e.g. Nabil" autocomplete="name">
+    <button class="primary" style="width:100%;margin-top:16px" onclick="saveName()">Start</button>
     <div class="err" id="lgErr"></div>
     <div style="text-align:center;margin-top:8px"><a href="../" style="color:var(--muted);font-size:13px">← Back to Hub</a></div>
   </div>
@@ -121,7 +121,7 @@
       <a href="../">← Hub</a>
       <div class="title">🧽 <span>Cleaning Supplies</span></div>
       <div class="who" id="whoAmI"></div>
-      <button class="ghost" style="padding:6px 10px;font-size:12px" onclick="doLogout()">Log out</button>
+      <button class="ghost" style="padding:6px 10px;font-size:12px" onclick="changeName()">Change name</button>
     </div>
     <div class="tabs">
       <button class="tab on" data-tab="stock">Stock</button>
@@ -191,7 +191,6 @@
     <label>Location</label><input id="fLoc" placeholder="e.g. Store room, Toilet cabinet">
     <label>Notes (supplier, brand…)</label><textarea id="fNotes" rows="2"></textarea>
     <div class="btns">
-      <button class="danger hidden" id="delBtn" onclick="deleteItem()">Delete</button>
       <span style="flex:1"></span>
       <button class="ghost" onclick="closeModal('itemModal')">Cancel</button>
       <button class="primary" onclick="saveItem()">Save</button>
@@ -302,30 +301,29 @@ const DB = {
   }
 };
 
-/* ---------------- Auth ---------------- */
-async function start(){
-  if (!LIVE){
-    Demo.seed(); me.email = "demo@activate";
-    document.getElementById("demoBanner").classList.remove("hidden");
-    return enterApp();
-  }
-  const { data } = await sb.auth.getSession();
-  if (data.session){ me.email = data.session.user.email; enterApp(); }
-  else show("loginView");
+/* ---------------- Name (no login) ---------------- */
+function getName(){ try { return localStorage.getItem("cln_name") || ""; } catch(e){ return ""; } }
+function start(){
+  if (!LIVE){ Demo.seed(); document.getElementById("demoBanner").classList.remove("hidden"); }
+  const n = getName();
+  if (n){ me.email = n; enterApp(); } else show("loginView");
 }
-async function doLogin(){
-  const email = val("lgEmail").trim(), password = val("lgPass");
-  const err = document.getElementById("lgErr"); err.textContent = "";
-  const { data, error } = await sb.auth.signInWithPassword({ email, password });
-  if (error){ err.textContent = "Login failed: " + error.message; return; }
-  me.email = data.user.email; enterApp();
+function saveName(){
+  const n = val("lgName").trim();
+  if (n.length < 2){ document.getElementById("lgErr").textContent = "Please type your name."; return; }
+  try { localStorage.setItem("cln_name", n); } catch(e){}
+  me.email = n; enterApp();
 }
-async function doLogout(){ if (LIVE) await sb.auth.signOut(); location.reload(); }
+function changeName(){
+  try { localStorage.removeItem("cln_name"); } catch(e){}
+  location.reload();
+}
 function show(id){ ["loginView","appView"].forEach(v => document.getElementById(v).classList.toggle("hidden", v!==id)); }
 
 async function enterApp(){
   show("appView");
   document.getElementById("whoAmI").textContent = me.email.split("@")[0];
+  if (enterApp.started) return; enterApp.started = true;
   await refresh();
   setInterval(refresh, 60000);
 }
@@ -465,7 +463,6 @@ function openItem(id){
   document.getElementById("fUnit").value = it.unit||""; document.getElementById("fQty").value = it.qty;
   document.getElementById("fMin").value = it.min_qty; document.getElementById("fLoc").value = it.location||"";
   document.getElementById("fNotes").value = it.notes||"";
-  document.getElementById("delBtn").classList.toggle("hidden", !id);
   openModal("itemModal");
 }
 async function saveItem(){
@@ -550,7 +547,7 @@ function shareLow(){
 }
 
 document.querySelectorAll(".modal").forEach(m => m.addEventListener("click", e => { if (e.target===m) m.classList.remove("show"); }));
-document.getElementById("lgPass").addEventListener("keydown", e => { if (e.key==="Enter") doLogin(); });
+document.getElementById("lgName").addEventListener("keydown", e => { if (e.key==="Enter") saveName(); });
 start();
 </script>
 </body>
