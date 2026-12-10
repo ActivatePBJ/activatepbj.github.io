@@ -46,8 +46,17 @@
   .tools input{flex:1;min-width:160px}
   .tools select{width:auto}
 
-  .list{display:flex;flex-direction:column;gap:8px}
+  .list{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}
+  .ico{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#0f1442;font-size:19px;margin-right:8px;vertical-align:middle}
+  .emojis{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+  .emojis span{font-size:20px;padding:4px 6px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+  .emojis span.on{border-color:var(--pink);background:#0f1442}
+  .wash{text-align:center}
+  .wash .big{font-size:46px}
+  .tag{display:inline-block;background:rgba(47,107,255,.18);color:#8fb0ff;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:700;margin:6px 0}
   .item{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--ok);border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}
+  .item > div:first-child{grid-column:1/-1}
+  .item .qty{grid-column:1/-1;justify-content:space-between;background:#0f1442;border-radius:12px;padding:6px}
   .item.low{border-left-color:var(--low)} .item.out{border-left-color:var(--out)}
   .name{font-weight:700}
   .meta{font-size:12px;color:var(--muted);margin-top:3px}
@@ -164,6 +173,9 @@
 
     <!-- HISTORY -->
     <div id="tab-history" class="hidden">
+      <div style="display:flex;justify-content:flex-end;margin-bottom:10px">
+        <button class="ghost" onclick="exportCSV()">⬇️ Download history (Excel/CSV)</button>
+      </div>
       <div style="overflow-x:auto">
         <table>
           <thead><tr><th>When</th><th>Item</th><th>Action</th><th>Change</th><th>Stock after</th><th>By</th></tr></thead>
@@ -178,6 +190,7 @@
 <div class="modal" id="itemModal">
   <div class="box">
     <h2 id="itemTitle">Add item</h2>
+    <label>Icon</label><div class="emojis" id="fIcons"></div>
     <label>Item name *</label><input id="fName">
     <div class="row2">
       <div><label>Category</label><input id="fCat" list="catList" placeholder="e.g. Chemicals"></div>
@@ -191,6 +204,7 @@
     <label>Location</label><input id="fLoc" placeholder="e.g. Store room, Toilet cabinet">
     <label>Notes (supplier, brand…)</label><textarea id="fNotes" rows="2"></textarea>
     <div class="btns">
+      <button class="danger hidden" id="delBtn" onclick="deleteItem()">🗑 Remove item</button>
       <span style="flex:1"></span>
       <button class="ghost" onclick="closeModal('itemModal')">Cancel</button>
       <button class="primary" onclick="saveItem()">Save</button>
@@ -225,12 +239,33 @@
   </div>
 </div>
 
+<!-- Weekly cloth wash reminder (Mon-Wed, until someone confirms) -->
+<div class="modal" id="washModal">
+  <div class="box wash">
+    <div class="big">🧺</div>
+    <div class="tag" id="washDay">Monday</div>
+    <h2>Weekly Wash Reminder</h2>
+    <p class="who" style="margin:8px 0 4px">Have the <b>Blue Cloth</b> and <b>Black Cloth</b> been washed and ready for next week?</p>
+    <p class="who" id="washLast"></p>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">
+      <button class="primary" onclick="confirmWashed()">✅ Yes, all cloths are washed</button>
+      <button class="ghost" onclick="closeModal('washModal')">Not yet, remind me later</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
 /* ---------------- Data layer ---------------- */
-const LIVE = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
-const sb = LIVE ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+// Clean up the URL: keep only https://xxxx.supabase.co (removes /rest/v1, trailing /, spaces)
+const CLEAN_URL = (() => {
+  const u = String(SUPABASE_URL || "").trim();
+  const m = u.match(/https?:\/\/[a-z0-9-]+\.supabase\.co/i);
+  return m ? m[0] : u.replace(/\/+$/, "");
+})();
+const LIVE = !!(CLEAN_URL && SUPABASE_ANON_KEY);
+const sb = LIVE ? supabase.createClient(CLEAN_URL, String(SUPABASE_ANON_KEY).trim()) : null;
 let me = { email: "" };
 let items = [], requests = [], logs = [];
 let editingId = null, reqItemId = null, rcvReqId = null;
@@ -238,16 +273,33 @@ let editingId = null, reqItemId = null, rcvReqId = null;
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
 const nowISO = () => new Date().toISOString();
 
+// [icon, name, category, unit, qty, alert at or below, notes]  (from the old cleaning page)
+const STARTER = [
+  ["🧹","Blue Cloth","Cloths","pcs",10,4,"Cleaning cloth"],
+  ["🪣","Black Cloth","Cloths","pcs",10,4,"Cleaning cloth"],
+  ["🧻","Wet Tissues","Wipes & Tissue","pack",14,4,"Disposable wipes"],
+  ["🪟","Glass Cleaner 3M","Cleaners","bottle",2,4,"Surface spray"],
+  ["🌿","Multipurpose Cleaner (Serai Wangi)","Cleaners","bottle",2,1,"General cleaner"],
+  ["🪣","Zip Floor Cleaner","Cleaners","bottle",1,1,"Floor cleaner"],
+  ["🧴","Ball Disinfectant","Disinfectant","bottle",7,2,"Disinfectant"],
+  ["💻","Electronic Wipe","Wipes & Tissue","pack",0,2,"Electronics cleaning"],
+  ["🗑️","Trash Bag (M)","Bags","roll",10,1,"Medium size"],
+  ["🗑️","Trash Bag (XL)","Bags","roll",4,1,"Extra large size"],
+  ["💨","Febreeze","Air Freshener","can",1,1,"Air freshener"],
+  ["🌸","Glade","Air Freshener","can",1,1,"Air freshener"],
+  ["🧻","Kitchen Towel","Wipes & Tissue","roll",10,1,"Paper towel"],
+  ["🫧","Hand Sanitizer Fluid","Hygiene","bottle",2,2,"Hand hygiene"]
+];
+const ICONS = ["🧴","🧹","🪣","🧻","🪟","🧽","🧺","🧼","🫧","🗑️","💧","🌿","💨","🌸","💻","🧤","😷","📦","🧰","✨"];
+const WASH_ACTION = "Cloths washed";
+let lastWash = null, washSnoozed = false;
+
 const Demo = {
   load(k, d){ try { return JSON.parse(localStorage.getItem("cln_"+k)) ?? d; } catch(e){ return d; } },
   save(k, v){ try { localStorage.setItem("cln_"+k, JSON.stringify(v)); } catch(e){} },
   seed(){
     if (this.load("items", null)) return;
-    const s = [["Floor cleaner","Chemicals","bottle",3,2],["Disinfectant spray","Chemicals","bottle",2,3],
-      ["Glass cleaner","Chemicals","bottle",4,2],["Hand soap refill","Toilet","bottle",0,2],
-      ["Toilet roll","Toilet","roll",20,12],["Garbage bag (large)","Bags","roll",1,3],
-      ["Microfiber cloth","Tools","pcs",15,10],["Mop head","Tools","pcs",2,2],["Rubber gloves","Safety","pair",6,4]];
-    this.save("items", s.map(r => ({id:uid(),name:r[0],category:r[1],unit:r[2],qty:r[3],min_qty:r[4],location:"Store room",notes:"",updated_at:nowISO(),updated_by:"demo"})));
+    this.save("items", STARTER.map(r => ({id:uid(),icon:r[0],name:r[1],category:r[2],unit:r[3],qty:r[4],min_qty:r[5],location:"Store room",notes:r[6],updated_at:nowISO(),updated_by:"demo"})));
     this.save("requests", []); this.save("log", []);
   }
 };
@@ -256,6 +308,7 @@ const DB = {
   async fetchAll(){
     if (!LIVE){
       items = Demo.load("items", []); requests = Demo.load("requests", []); logs = Demo.load("log", []);
+      lastWash = logs.find(l => l.action===WASH_ACTION) || null;
       return;
     }
     const [a,b,c] = await Promise.all([
@@ -265,6 +318,8 @@ const DB = {
     ]);
     if (a.error || b.error || c.error) throw (a.error || b.error || c.error);
     items = a.data; requests = b.data; logs = c.data;
+    const w = await sb.from("cleaning_log").select("at,by_email").eq("action", WASH_ACTION).order("at",{ascending:false}).limit(1);
+    lastWash = (w.data && w.data[0]) || null;
   },
   async saveItem(row){
     row.updated_at = nowISO(); row.updated_by = me.email;
@@ -282,7 +337,7 @@ const DB = {
     if (!LIVE){ Demo.save("items", Demo.load("items",[]).filter(x=>x.id!==id)); return; }
     const { error, count } = await sb.from("cleaning_items").delete({count:"exact"}).eq("id", id);
     if (error) throw error;
-    if (count === 0) throw new Error("Only managers can delete items.");
+    if (count === 0) throw new Error("Could not remove. Please run the latest setup.sql in Supabase.");
   },
   async addRequest(row){
     row.requested_by = me.email; row.requested_at = nowISO(); row.updated_by = me.email; row.updated_at = nowISO(); row.status = "Requested";
@@ -293,6 +348,11 @@ const DB = {
     patch.updated_by = me.email; patch.updated_at = nowISO();
     if (!LIVE){ const l = Demo.load("requests",[]); const i = l.findIndex(x=>x.id===id); l[i] = {...l[i], ...patch}; Demo.save("requests", l); return; }
     const { error } = await sb.from("cleaning_requests").update(patch).eq("id", id); if (error) throw error;
+  },
+  async allLogs(){
+    if (!LIVE) return Demo.load("log", []);
+    const { data, error } = await sb.from("cleaning_log").select("*").order("at",{ascending:false}).limit(5000);
+    if (error) throw error; return data;
   },
   async log(row){
     row.by_email = me.email; row.at = nowISO();
@@ -366,7 +426,7 @@ function renderAll(){
   document.getElementById("sReq").textContent = open.length;
   const rc = document.getElementById("reqCount"); rc.textContent = open.length; rc.classList.toggle("hidden", !open.length);
 
-  renderStock(); renderRequests(); renderLog();
+  renderStock(); renderRequests(); renderLog(); checkWash();
 }
 
 function renderStock(){
@@ -385,7 +445,7 @@ function renderStock(){
     const rb = r ? `<span class="badge b-req">${esc(r.status)}</span>` : "";
     return `<div class="item ${s}">
       <div>
-        <div class="name">${esc(i.name)}${badge}${rb}</div>
+        <div class="name"><span class="ico">${esc(i.icon||"🧴")}</span>${esc(i.name)}${badge}${rb}</div>
         <div class="meta">${esc(i.category)} · ${esc(i.location||"-")} · alert at ${Number(i.min_qty)} · updated ${fmt(i.updated_at)} by ${esc(who(i.updated_by))}</div>
       </div>
       <div class="qty">
@@ -455,9 +515,16 @@ function setCount(id){
   changeQty(id, Number(v), "Stock count");
 }
 
+let selIcon = "🧴";
+function pickIcon(e){
+  selIcon = e;
+  document.getElementById("fIcons").innerHTML = ICONS.map(x => `<span class="${x===e?"on":""}" onclick="pickIcon('${x}')">${x}</span>`).join("");
+}
 function openItem(id){
   editingId = id || null;
-  const it = id ? items.find(x=>x.id===id) : {name:"",category:"",unit:"pcs",qty:0,min_qty:1,location:"",notes:""};
+  const it = id ? items.find(x=>x.id===id) : {icon:"🧴",name:"",category:"",unit:"pcs",qty:0,min_qty:1,location:"",notes:""};
+  pickIcon(it.icon || "🧴");
+  document.getElementById("delBtn").classList.toggle("hidden", !id);
   document.getElementById("itemTitle").textContent = id ? "Edit item" : "Add item";
   document.getElementById("fName").value = it.name; document.getElementById("fCat").value = it.category||"";
   document.getElementById("fUnit").value = it.unit||""; document.getElementById("fQty").value = it.qty;
@@ -467,7 +534,7 @@ function openItem(id){
 }
 async function saveItem(){
   const name = val("fName").trim(); if (!name) return toast("Item name is required.");
-  const row = { name, category: val("fCat").trim()||"General", unit: val("fUnit").trim()||"pcs",
+  const row = { name, icon: selIcon, category: val("fCat").trim()||"General", unit: val("fUnit").trim()||"pcs",
     qty: Math.max(0, Number(val("fQty"))||0), min_qty: Math.max(0, Number(val("fMin"))||0),
     location: val("fLoc").trim()||null, notes: val("fNotes").trim()||null };
   const before = editingId ? items.find(x=>x.id===editingId) : null;
@@ -481,11 +548,11 @@ async function saveItem(){
 }
 async function deleteItem(){
   const it = items.find(x=>x.id===editingId);
-  if (!confirm(`Delete "${it.name}"? This removes it from the list.`)) return;
+  if (!confirm(`Remove "${it.name}" from the list?\n\nIts history stays in the History tab. This cannot be undone.`)) return;
   try {
     await DB.deleteItem(editingId);
-    await DB.log({ item_id:editingId, item_name:it.name, action:"Deleted item" });
-    closeModal("itemModal"); toast("Deleted."); await refresh();
+    await DB.log({ item_id:editingId, item_name:it.name, action:"Removed item", qty_after: Number(it.qty) });
+    closeModal("itemModal"); toast("Removed."); await refresh();
   } catch(e){ toast(e.message||String(e)); }
 }
 
@@ -531,6 +598,44 @@ async function confirmReceive(){
     else { await DB.log({item_name:r.item_name, action:"Restock received", change:n}); await refresh(); }
     toast("Received — stock updated.");
   } catch(e){ toast("Failed: " + (e.message||e)); }
+}
+
+/* ---- Weekly cloth wash reminder (shared for all staff) ---- */
+function weekStart(d){ const x = new Date(d); const day = x.getDay(); x.setHours(0,0,0,0); x.setDate(x.getDate() - (day===0 ? 6 : day-1)); return x; }
+function checkWash(){
+  const now = new Date(), day = now.getDay();
+  if (washSnoozed || ![1,2,3].includes(day)) return;
+  if (!items.some(i => /cloth/i.test(i.name))) return;
+  if (lastWash && new Date(lastWash.at) >= weekStart(now)) return;
+  if (document.querySelector(".modal.show")) return;
+  document.getElementById("washDay").textContent = ["","Monday","Tuesday","Wednesday"][day];
+  document.getElementById("washLast").textContent = lastWash ? `Last washed: ${fmt(lastWash.at)} by ${who(lastWash.by_email)}` : "No wash confirmed yet.";
+  washSnoozed = true;
+  openModal("washModal");
+}
+async function confirmWashed(){
+  try { await DB.log({ item_name:"Blue & Black Cloth", action:WASH_ACTION }); closeModal("washModal"); toast("Thanks! Wash recorded."); await refresh(); }
+  catch(e){ toast("Failed: " + (e.message||e)); }
+}
+
+/* ---- Download history as CSV (opens in Excel) ---- */
+async function exportCSV(){
+  let all;
+  try { all = await DB.allLogs(); } catch(e){ return toast("Download failed: " + (e.message||e)); }
+  if (!all.length) return toast("No history yet.");
+  const totals = {};
+  all.forEach(l => { if (l.change==null || !l.item_name) return;
+    const t = totals[l.item_name] ||= {added:0, used:0};
+    if (l.change>0) t.added += Number(l.change); else t.used += Math.abs(Number(l.change)); });
+  const rows = [["=== SUMMARY ==="],["Item","Total added (+)","Total used/removed (-)"],
+    ...Object.entries(totals).map(([n,t]) => [n, "+"+t.added, "-"+t.used]), [],
+    ["=== FULL HISTORY ==="],["Date & Time","Item","Action","Change","Stock after","Note","By"],
+    ...all.map(l => [new Date(l.at).toLocaleString("en-GB"), l.item_name||"", l.action||"", l.change==null?"":(l.change>0?"+":"")+l.change, l.qty_after??"", l.note||"", who(l.by_email)])];
+  const csv = "\ufeff" + rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], {type:"text/csv"}));
+  a.download = `activate-cleaning-history-${new Date().toISOString().slice(0,10)}.csv`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function shareLow(){

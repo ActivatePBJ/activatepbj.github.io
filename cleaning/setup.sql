@@ -2,7 +2,7 @@
 -- Activate PBJ - Cleaning Supplies : Supabase setup
 -- Run in Supabase > SQL Editor (same project as the Billing app).
 -- NO STAFF LOGIN: anyone with the page link can view / update stock
--- and request restock. Nobody can delete from the page.
+-- request restock and remove items. History is kept (cannot be edited).
 -- Safe to run again (it replaces the old rules, keeps your data).
 -- =====================================================================
 
@@ -10,6 +10,7 @@
 create table if not exists public.cleaning_items (
   id          uuid primary key default gen_random_uuid(),
   name        text not null,
+  icon        text not null default '🧴',
   category    text not null default 'General',
   unit        text not null default 'pcs',
   qty         numeric not null default 0,
@@ -46,6 +47,9 @@ create table if not exists public.cleaning_log (
   at         timestamptz not null default now()
 );
 
+-- Add icon column if the table was created by an older version
+alter table public.cleaning_items add column if not exists icon text not null default '🧴';
+
 -- Managers allowed to delete items when logged in (optional, for later).
 create table if not exists public.cleaning_admins (
   email text primary key
@@ -62,7 +66,7 @@ as $$
   );
 $$;
 
--- 3) Security (no login: public can read/add/update, NOT delete) ---------
+-- 3) Security (no login: staff can read/add/update/remove items) ----------
 alter table public.cleaning_items    enable row level security;
 alter table public.cleaning_requests enable row level security;
 alter table public.cleaning_log      enable row level security;
@@ -75,7 +79,7 @@ drop policy if exists "items delete" on public.cleaning_items;
 create policy "items read"   on public.cleaning_items for select to anon, authenticated using (true);
 create policy "items add"    on public.cleaning_items for insert to anon, authenticated with check (true);
 create policy "items edit"   on public.cleaning_items for update to anon, authenticated using (true) with check (true);
-create policy "items delete" on public.cleaning_items for delete to authenticated using (public.is_cleaning_admin());
+create policy "items delete" on public.cleaning_items for delete to anon, authenticated using (true);
 
 drop policy if exists "req read" on public.cleaning_requests;
 drop policy if exists "req add"  on public.cleaning_requests;
@@ -98,23 +102,29 @@ insert into public.cleaning_admins (email) values
   -- ,('vishu@playwithactivate.com')   -- add Vishu's real login email
 on conflict do nothing;
 
--- 5) Starter list (edit qty / min level in the app afterwards) ----------
-insert into public.cleaning_items (name, category, unit, qty, min_qty, location)
-select * from (values
-  ('Floor cleaner',              'Chemicals', 'bottle', 0, 2, 'Store room'),
-  ('Disinfectant spray',         'Chemicals', 'bottle', 0, 3, 'Store room'),
-  ('Glass cleaner',              'Chemicals', 'bottle', 0, 2, 'Store room'),
-  ('Hand sanitizer refill',      'Chemicals', 'bottle', 0, 2, 'Store room'),
-  ('Hand soap refill',           'Toilet',    'bottle', 0, 2, 'Store room'),
-  ('Toilet roll',                'Toilet',    'roll',   0, 12,'Store room'),
-  ('Hand towel / tissue',        'Toilet',    'pack',   0, 6, 'Store room'),
-  ('Garbage bag (large)',        'Bags',      'roll',   0, 3, 'Store room'),
-  ('Garbage bag (small)',        'Bags',      'roll',   0, 3, 'Store room'),
-  ('Microfiber cloth',           'Tools',     'pcs',    0, 10,'Store room'),
-  ('Mop head',                   'Tools',     'pcs',    0, 2, 'Store room'),
-  ('Sponge / scrubber',          'Tools',     'pcs',    0, 5, 'Store room'),
-  ('Rubber gloves',              'Safety',    'pair',   0, 4, 'Store room'),
-  ('Disposable gloves',          'Safety',    'box',    0, 1, 'Store room'),
-  ('Equipment wipes',            'Chemicals', 'pack',   0, 4, 'Store room')
-) as v(name, category, unit, qty, min_qty, location)
-where not exists (select 1 from public.cleaning_items);
+-- 5) Remove the old example items from the first version (only if still unused, qty 0)
+delete from public.cleaning_items
+where qty = 0 and updated_by is null and name in (
+  'Floor cleaner','Disinfectant spray','Glass cleaner','Hand sanitizer refill','Hand soap refill',
+  'Toilet roll','Hand towel / tissue','Garbage bag (large)','Garbage bag (small)','Microfiber cloth',
+  'Mop head','Sponge / scrubber','Rubber gloves','Disposable gloves','Equipment wipes');
+
+-- 6) Activate's cleaning items (from the old cleaning page). Skips any that already exist.
+insert into public.cleaning_items (icon, name, category, unit, qty, min_qty, location, notes)
+select v.* from (values
+  ('🧹','Blue Cloth',                         'Cloths',         'pcs',    10, 4, 'Store room', 'Cleaning cloth'),
+  ('🪣','Black Cloth',                        'Cloths',         'pcs',    10, 4, 'Store room', 'Cleaning cloth'),
+  ('🧻','Wet Tissues',                        'Wipes & Tissue', 'pack',   14, 4, 'Store room', 'Disposable wipes'),
+  ('🪟','Glass Cleaner 3M',                   'Cleaners',       'bottle',  2, 4, 'Store room', 'Surface spray'),
+  ('🌿','Multipurpose Cleaner (Serai Wangi)', 'Cleaners',       'bottle',  2, 1, 'Store room', 'General cleaner'),
+  ('🪣','Zip Floor Cleaner',                  'Cleaners',       'bottle',  1, 1, 'Store room', 'Floor cleaner'),
+  ('🧴','Ball Disinfectant',                  'Disinfectant',   'bottle',  7, 2, 'Store room', 'Disinfectant'),
+  ('💻','Electronic Wipe',                    'Wipes & Tissue', 'pack',    0, 2, 'Store room', 'Electronics cleaning'),
+  ('🗑️','Trash Bag (M)',                      'Bags',           'roll',   10, 1, 'Store room', 'Medium size'),
+  ('🗑️','Trash Bag (XL)',                     'Bags',           'roll',    4, 1, 'Store room', 'Extra large size'),
+  ('💨','Febreeze',                           'Air Freshener',  'can',     1, 1, 'Store room', 'Air freshener'),
+  ('🌸','Glade',                              'Air Freshener',  'can',     1, 1, 'Store room', 'Air freshener'),
+  ('🧻','Kitchen Towel',                      'Wipes & Tissue', 'roll',   10, 1, 'Store room', 'Paper towel'),
+  ('🫧','Hand Sanitizer Fluid',               'Hygiene',        'bottle',  2, 2, 'Store room', 'Hand hygiene')
+) as v(icon, name, category, unit, qty, min_qty, location, notes)
+where not exists (select 1 from public.cleaning_items c where lower(c.name) = lower(v.name));
