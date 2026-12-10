@@ -1,8 +1,8 @@
 -- =====================================================================
 -- Activate PBJ - Cleaning Supplies : Supabase setup
 -- Run in Supabase > SQL Editor (same project as the Billing app).
--- NO STAFF LOGIN: anyone with the page link can view / update stock
--- request restock and remove items. History is kept (cannot be edited).
+-- Full page needs staff LOGIN (same as Billing). QR scan needs no login
+-- but can only take stock / undo / request restock.
 -- Safe to run again (it replaces the old rules, keeps your data).
 -- =====================================================================
 
@@ -66,7 +66,13 @@ as $$
   );
 $$;
 
--- 3) Security (no login: staff can read/add/update/remove items) ----------
+-- 3) Security --------------------------------------------------------
+--  * Full cleaning page  = staff LOGIN (same accounts as Billing): full access
+--  * QR scan (no login)  = can only VIEW items and use the 3 functions below
+--    (take / undo take / request restock). Cannot add, edit or remove items.
+alter table public.cleaning_log add column if not exists undone boolean not null default false;
+
+-- Turn ON the security rules (without this, the rules below do nothing)
 alter table public.cleaning_items    enable row level security;
 alter table public.cleaning_requests enable row level security;
 alter table public.cleaning_log      enable row level security;
@@ -77,24 +83,75 @@ drop policy if exists "items add"    on public.cleaning_items;
 drop policy if exists "items edit"   on public.cleaning_items;
 drop policy if exists "items delete" on public.cleaning_items;
 create policy "items read"   on public.cleaning_items for select to anon, authenticated using (true);
-create policy "items add"    on public.cleaning_items for insert to anon, authenticated with check (true);
-create policy "items edit"   on public.cleaning_items for update to anon, authenticated using (true) with check (true);
-create policy "items delete" on public.cleaning_items for delete to anon, authenticated using (true);
+create policy "items add"    on public.cleaning_items for insert to authenticated with check (true);
+create policy "items edit"   on public.cleaning_items for update to authenticated using (true) with check (true);
+create policy "items delete" on public.cleaning_items for delete to authenticated using (true);
 
 drop policy if exists "req read" on public.cleaning_requests;
 drop policy if exists "req add"  on public.cleaning_requests;
 drop policy if exists "req edit" on public.cleaning_requests;
 create policy "req read" on public.cleaning_requests for select to anon, authenticated using (true);
-create policy "req add"  on public.cleaning_requests for insert to anon, authenticated with check (true);
-create policy "req edit" on public.cleaning_requests for update to anon, authenticated using (true) with check (true);
+create policy "req add"  on public.cleaning_requests for insert to authenticated with check (true);
+create policy "req edit" on public.cleaning_requests for update to authenticated using (true) with check (true);
 
 drop policy if exists "log read" on public.cleaning_log;
 drop policy if exists "log add"  on public.cleaning_log;
-create policy "log read" on public.cleaning_log for select to anon, authenticated using (true);
-create policy "log add"  on public.cleaning_log for insert to anon, authenticated with check (true);
+create policy "log read" on public.cleaning_log for select to authenticated using (true);
+create policy "log add"  on public.cleaning_log for insert to authenticated with check (true);
 
 drop policy if exists "admins read" on public.cleaning_admins;
 create policy "admins read" on public.cleaning_admins for select to authenticated using (true);
+
+-- QR: take stock (deduct only, 1-50 at a time, never below 0)
+create or replace function public.cleaning_take(p_item uuid, p_qty numeric, p_name text)
+returns json language plpgsql security definer set search_path = public as $$
+declare it record; newq numeric; lid bigint; nm text := left(trim(coalesce(p_name,'')), 40);
+begin
+  if p_qty is null or p_qty < 1 or p_qty > 50 or p_qty <> trunc(p_qty) then raise exception 'Invalid amount'; end if;
+  if nm = '' then raise exception 'Name required'; end if;
+  select * into it from cleaning_items where id = p_item for update;
+  if not found then raise exception 'Item not found'; end if;
+  if it.qty < p_qty then raise exception 'Not enough stock (only % left)', it.qty; end if;
+  newq := it.qty - p_qty;
+  update cleaning_items set qty = newq, updated_at = now(), updated_by = nm where id = p_item;
+  insert into cleaning_log (item_id, item_name, action, change, qty_after, by_email)
+  values (p_item, it.name, 'Taken (QR scan)', -p_qty, newq, nm) returning id into lid;
+  return json_build_object('log_id', lid, 'qty', newq);
+end $$;
+
+-- QR: undo a take (only within 2 minutes, only once)
+create or replace function public.cleaning_undo_take(p_log bigint)
+returns json language plpgsql security definer set search_path = public as $$
+declare l record; newq numeric;
+begin
+  select * into l from cleaning_log where id = p_log for update;
+  if not found or l.action <> 'Taken (QR scan)' or l.undone or l.at < now() - interval '2 minutes'
+    then raise exception 'Already undone or more than 2 minutes passed'; end if;
+  update cleaning_items set qty = qty - l.change, updated_at = now() where id = l.item_id returning qty into newq;
+  update cleaning_log set undone = true where id = p_log;
+  insert into cleaning_log (item_id, item_name, action, change, qty_after, by_email)
+  values (l.item_id, l.item_name, 'Undo QR take', -l.change, newq, l.by_email);
+  return json_build_object('qty', newq);
+end $$;
+
+-- QR: request restock (skipped if one is already open)
+create or replace function public.cleaning_request_restock(p_item uuid, p_qty numeric, p_note text, p_name text)
+returns void language plpgsql security definer set search_path = public as $$
+declare it record; nm text := left(trim(coalesce(p_name,'')), 40);
+begin
+  if nm = '' then raise exception 'Name required'; end if;
+  select * into it from cleaning_items where id = p_item;
+  if not found then raise exception 'Item not found'; end if;
+  if exists (select 1 from cleaning_requests where item_id = p_item and status in ('Requested','Ordered')) then return; end if;
+  insert into cleaning_requests (item_id, item_name, qty_needed, note, requested_by, updated_by)
+  values (p_item, it.name, least(greatest(coalesce(p_qty,1),1),500), left(p_note,200), nm, nm);
+  insert into cleaning_log (item_id, item_name, action, note, by_email)
+  values (p_item, it.name, 'Restock requested', coalesce(p_qty,1)::text || ' ' || it.unit, nm);
+end $$;
+
+grant execute on function public.cleaning_take(uuid, numeric, text) to anon, authenticated;
+grant execute on function public.cleaning_undo_take(bigint) to anon, authenticated;
+grant execute on function public.cleaning_request_restock(uuid, numeric, text, text) to anon, authenticated;
 
 -- 4) Managers who can delete items (edit emails) -----------------------
 insert into public.cleaning_admins (email) values

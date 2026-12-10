@@ -134,15 +134,27 @@
 
 <div id="demoBanner" class="demo hidden">DEMO MODE — data saves on this device only. Add Supabase keys to go live.</div>
 
-<!-- Name screen (no login) -->
+<!-- Staff login (full page) = same email + password as Billing -->
+<section id="pwView" class="hidden">
+  <div class="login">
+    <div class="title" style="margin-bottom:6px">🔐 <span>Cleaning Supplies</span></div>
+    <div class="who">Log in with your Activate work email (same as Billing).<br>Just taking an item? Scan the QR on the item instead, no login needed.</div>
+    <label>Email</label><input id="lgEmail" type="email" autocomplete="username">
+    <label>Password</label><input id="lgPass" type="password" autocomplete="current-password">
+    <button class="primary" style="width:100%;margin-top:16px" onclick="doLogin()">Log in</button>
+    <div class="err" id="pwErr"></div>
+    <div style="text-align:center;margin-top:8px"><a href="../" style="color:var(--muted);font-size:13px">← Back to Hub</a></div>
+  </div>
+</section>
+
+<!-- Name screen (only for QR scan / take) -->
 <section id="loginView" class="hidden">
   <div class="login">
     <div class="title" style="margin-bottom:6px"><span>Cleaning Supplies</span></div>
-    <div class="who">Type your name. It's saved on this phone, so you only do this once.</div>
+    <div class="who">Taking an item? Type your name. It's saved on this phone, so you only do this once.</div>
     <label>Your name</label><input id="lgName" placeholder="e.g. Nabil" autocomplete="name">
     <button class="primary" style="width:100%;margin-top:16px" onclick="saveName()">Start</button>
     <div class="err" id="lgErr"></div>
-    <div style="text-align:center;margin-top:8px"><a href="../" style="color:var(--muted);font-size:13px">← Back to Hub</a></div>
   </div>
 </section>
 
@@ -153,7 +165,7 @@
       <a href="../">← Hub</a>
       <div class="title">🧽 <span>Cleaning Supplies</span></div>
       <div class="who" id="whoAmI"></div>
-      <button class="ghost" style="padding:6px 10px;font-size:12px" onclick="changeName()">Change name</button>
+      <button class="ghost" style="padding:6px 10px;font-size:12px" onclick="doLogout()">Log out</button>
     </div>
     <div class="tabs">
       <button class="tab on" data-tab="stock">Stock</button>
@@ -388,6 +400,29 @@ const DB = {
     if (!LIVE){ const l = Demo.load("requests",[]); const i = l.findIndex(x=>x.id===id); l[i] = {...l[i], ...patch}; Demo.save("requests", l); return; }
     const { error } = await sb.from("cleaning_requests").update(patch).eq("id", id); if (error) throw error;
   },
+  // QR scan (no login): only these 3 database functions are allowed
+  async take(id, n){
+    if (!LIVE){
+      const it = items.find(x=>x.id===id); if (Number(it.qty) < n) throw new Error("Not enough stock");
+      const left = Number(it.qty) - n; await DB.saveItem({ id, qty:left });
+      const lid = uid(); await DB.log({ id:lid, item_id:id, item_name:it.name, action:"Taken (QR scan)", change:-n, qty_after:left });
+      return { log_id:lid, qty:left };
+    }
+    const { data, error } = await sb.rpc("cleaning_take", { p_item:id, p_qty:n, p_name:me.email });
+    if (error) throw error; return data;
+  },
+  async undoTake(t){
+    if (!LIVE){
+      const it = items.find(x=>x.id===t.id), q = Number(it.qty) + t.n; await DB.saveItem({ id:t.id, qty:q });
+      await DB.log({ item_id:t.id, item_name:it.name, action:"Undo QR take", change:t.n, qty_after:q }); return;
+    }
+    const { error } = await sb.rpc("cleaning_undo_take", { p_log:t.logId }); if (error) throw error;
+  },
+  async requestPublic(id, qty, note){
+    if (!LIVE){ const it = items.find(x=>x.id===id); await DB.addRequest({ item_id:id, item_name:it.name, qty_needed:qty, note }); await DB.log({ item_id:id, item_name:it.name, action:"Restock requested", note:qty+" "+it.unit }); return; }
+    const { error } = await sb.rpc("cleaning_request_restock", { p_item:id, p_qty:qty, p_note:note, p_name:me.email });
+    if (error) throw error;
+  },
   async allLogs(){
     if (!LIVE) return Demo.load("log", []);
     const { data, error } = await sb.from("cleaning_log").select("*").order("at",{ascending:false}).limit(5000);
@@ -400,13 +435,26 @@ const DB = {
   }
 };
 
-/* ---------------- Name (no login) ---------------- */
+/* ---------------- Login / name ---------------- */
+const TAKE_ID = new URLSearchParams(location.search).get("take");
 function getName(){ try { return localStorage.getItem("cln_name") || ""; } catch(e){ return ""; } }
-function start(){
+async function start(){
   if (!LIVE){ Demo.seed(); document.getElementById("demoBanner").classList.remove("hidden"); }
-  const n = getName();
-  if (n){ me.email = n; enterApp(); } else show("loginView");
+  // QR scan: no login, just a name
+  if (TAKE_ID){ const n = getName(); if (n){ me.email = n; enterApp(); } else show("loginView"); return; }
+  // Full page: Billing login (demo mode skips the password)
+  if (!LIVE){ me.email = "demo"; return enterApp(); }
+  const { data } = await sb.auth.getSession();
+  if (data.session){ me.email = data.session.user.email; enterApp(); } else show("pwView");
 }
+async function doLogin(){
+  const email = val("lgEmail").trim(), password = val("lgPass"), err = document.getElementById("pwErr");
+  err.textContent = "";
+  const { data, error } = await sb.auth.signInWithPassword({ email, password });
+  if (error){ err.textContent = "Login failed: " + error.message; return; }
+  me.email = data.user.email; enterApp();
+}
+async function doLogout(){ if (LIVE) await sb.auth.signOut(); location.reload(); }
 function saveName(){
   const n = val("lgName").trim();
   if (n.length < 2){ document.getElementById("lgErr").textContent = "Please type your name."; return; }
@@ -417,9 +465,8 @@ function changeName(){
   try { localStorage.removeItem("cln_name"); } catch(e){}
   location.reload();
 }
-function show(id){ ["loginView","appView","takeView"].forEach(v => document.getElementById(v).classList.toggle("hidden", v!==id)); }
+function show(id){ ["pwView","loginView","appView","takeView"].forEach(v => document.getElementById(v).classList.toggle("hidden", v!==id)); }
 
-const TAKE_ID = new URLSearchParams(location.search).get("take");
 let takeShown = false;
 async function enterApp(){
   show(TAKE_ID ? "takeView" : "appView");
@@ -609,8 +656,11 @@ function openReq(id){
 async function saveRequest(){
   const it = items.find(x=>x.id===reqItemId);
   try {
-    await DB.addRequest({ item_id:it.id, item_name:it.name, qty_needed:Number(val("rQty"))||null, note:val("rNote").trim()||null });
-    await DB.log({ item_id:it.id, item_name:it.name, action:"Restock requested", note: val("rQty")+" "+it.unit });
+    if (TAKE_ID) await DB.requestPublic(it.id, Number(val("rQty"))||1, val("rNote").trim()||null);
+    else {
+      await DB.addRequest({ item_id:it.id, item_name:it.name, qty_needed:Number(val("rQty"))||null, note:val("rNote").trim()||null });
+      await DB.log({ item_id:it.id, item_name:it.name, action:"Restock requested", note: val("rQty")+" "+it.unit });
+    }
     closeModal("reqModal"); toast("Restock requested."); await refresh();
     if (TAKE_ID) (lastTake ? drawDone() : drawTake());
   } catch(e){ toast("Failed: " + (e.message||e)); }
@@ -674,31 +724,37 @@ function drawTake(){
 function takeStep(d){ takeN += d; drawTake(); }
 async function confirmTake(){
   if (takeBusy) return; takeBusy = true;                    // stops double taps
-  const it = items.find(x => x.id===takeId), n = takeN, left = Math.max(0, Number(it.qty) - n);
+  const it = items.find(x => x.id===takeId), n = takeN;
   const box = document.getElementById("takeBox");
   box.innerHTML = `<div class="big">⏳</div><p class="who">Saving…</p>`;
-  await changeQty(it.id, left, "Taken (QR scan)");
-  lastTake = { id: it.id, n, at: Date.now() };
-  takeBusy = false;
-  drawDone();
+  try {
+    const r = await DB.take(it.id, n);
+    lastTake = { id: it.id, n, at: Date.now(), logId: r && r.log_id };
+    await DB.fetchAll();
+    takeBusy = false; drawDone();
+  } catch(e){
+    takeBusy = false; await refresh(); drawTake(); toast("Could not take: " + (e.message||e));
+  }
 }
 function drawDone(){
   const it = items.find(x => x.id===lastTake.id); if (!it) return;
-  const s = status(it), r = openReqFor(it.id), undoOk = Date.now() - lastTake.at < 60000;
+  const s = status(it), r = openReqFor(it.id), undoOk = Date.now() - lastTake.at < 110000;
   document.getElementById("takeBox").innerHTML = `<div class="big">✅</div><h2>Took ${lastTake.n} ${esc(it.unit)}</h2>
     <p class="who">${esc(it.name)} · <b>${Number(it.qty)}</b> left</p>
     ${s!=="ok" && !r ? `<p class="who" style="color:var(--low);margin-top:8px">${s==="out"?"Now OUT of stock":"Running low"}, please request a restock.</p>
       <button class="pink go" style="margin-top:10px" onclick="openReq('${it.id}')">🔔 Request restock</button>` : ""}
     ${undoOk ? `<button class="ghost" style="width:100%;margin-top:10px" onclick="undoTake()">↩️ Undo (wrong item / wrong amount)</button>` : ""}
     ${closeNote}`;
-  if (undoOk) setTimeout(() => { if (lastTake && document.getElementById("takeBox").innerText.includes("Undo")) drawDone(); }, 60000 - (Date.now()-lastTake.at) + 50);
+  if (undoOk) setTimeout(() => { if (lastTake && document.getElementById("takeBox").innerText.includes("Undo")) drawDone(); }, 110000 - (Date.now()-lastTake.at) + 50);
 }
 async function undoTake(){
   if (!lastTake || takeBusy) return; takeBusy = true;
-  const it = items.find(x => x.id===lastTake.id);
-  await changeQty(it.id, Number(it.qty) + lastTake.n, "Undo QR take");
-  lastTake = null; takeBusy = false; takeN = 1;
-  toast("Undone. Stock put back."); drawTake();
+  try {
+    await DB.undoTake(lastTake);
+    lastTake = null; takeN = 1; await DB.fetchAll();
+    toast("Undone. Stock put back.");
+  } catch(e){ toast("Undo not possible: " + (e.message||e)); }
+  takeBusy = false; lastTake ? drawDone() : drawTake();
 }
 
 /* ---- QR label sheet ---- */
@@ -774,6 +830,7 @@ function shareLow(){
 
 document.querySelectorAll(".modal").forEach(m => m.addEventListener("click", e => { if (e.target===m) m.classList.remove("show"); }));
 document.getElementById("lgName").addEventListener("keydown", e => { if (e.key==="Enter") saveName(); });
+document.getElementById("lgPass").addEventListener("keydown", e => { if (e.key==="Enter") doLogin(); });
 start();
 </script>
 </body>
