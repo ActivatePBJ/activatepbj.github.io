@@ -220,10 +220,10 @@
   <div class="labels" id="labels"></div>
 </section>
 
-<!-- Take (opened by scanning an item's QR) -->
-<div class="modal" id="takeModal">
-  <div class="box take wash" id="takeBox"></div>
-</div>
+<!-- Take-only screen (opened by scanning an item's QR). No other buttons. -->
+<section id="takeView" class="hidden">
+  <div class="login take wash" id="takeBox" style="margin-top:40px"></div>
+</section>
 
 <!-- Item modal -->
 <div class="modal" id="itemModal">
@@ -417,20 +417,21 @@ function changeName(){
   try { localStorage.removeItem("cln_name"); } catch(e){}
   location.reload();
 }
-function show(id){ ["loginView","appView"].forEach(v => document.getElementById(v).classList.toggle("hidden", v!==id)); }
+function show(id){ ["loginView","appView","takeView"].forEach(v => document.getElementById(v).classList.toggle("hidden", v!==id)); }
 
 const TAKE_ID = new URLSearchParams(location.search).get("take");
 let takeShown = false;
 async function enterApp(){
-  show("appView");
+  show(TAKE_ID ? "takeView" : "appView");
+  if (TAKE_ID) document.getElementById("takeBox").innerHTML = '<div class="big">⏳</div><p class="who">Loading…</p>';
   document.getElementById("whoAmI").textContent = me.email.split("@")[0];
   if (enterApp.started) return; enterApp.started = true;
   await refresh();
-  if (TAKE_ID && !takeShown){ takeShown = true; openTake(TAKE_ID); }
+  if (TAKE_ID){ takeShown = true; openTake(TAKE_ID); }
   setInterval(refresh, 60000);
 }
 async function refresh(){
-  try { await DB.fetchAll(); renderAll(); }
+  try { await DB.fetchAll(); renderAll(); if (TAKE_ID && takeShown && !takeBusy) (lastTake ? drawDone() : drawTake()); }
   catch(e){ toast("Could not load: " + (e.message||e)); }
 }
 
@@ -611,6 +612,7 @@ async function saveRequest(){
     await DB.addRequest({ item_id:it.id, item_name:it.name, qty_needed:Number(val("rQty"))||null, note:val("rNote").trim()||null });
     await DB.log({ item_id:it.id, item_name:it.name, action:"Restock requested", note: val("rQty")+" "+it.unit });
     closeModal("reqModal"); toast("Restock requested."); await refresh();
+    if (TAKE_ID) (lastTake ? drawDone() : drawTake());
   } catch(e){ toast("Failed: " + (e.message||e)); }
 }
 async function markOrdered(id){
@@ -642,47 +644,61 @@ async function confirmReceive(){
   } catch(e){ toast("Failed: " + (e.message||e)); }
 }
 
-/* ---- QR: take stock by scanning ---- */
-let takeId = null, takeN = 1;
+/* ---- QR: take-only screen ---- */
+let takeId = null, takeN = 1, lastTake = null, takeBusy = false;
 function itemUrl(id){ return location.origin + location.pathname + "?take=" + encodeURIComponent(id); }
 function openTake(id){
-  try { history.replaceState(null, "", location.pathname); } catch(e){}
-  const it = items.find(x => x.id===id);
-  if (!it){ toast("This item was removed from the list."); return; }
   takeId = id; takeN = 1; drawTake();
-  openModal("takeModal");
 }
+const closeNote = `<p class="who" style="margin-top:14px">You can close this page now.</p>`;
 function drawTake(){
-  const it = items.find(x => x.id===takeId), q = Number(it.qty);
   const box = document.getElementById("takeBox");
+  const it = items.find(x => x.id===takeId);
+  if (!it){ box.innerHTML = `<div class="big">❓</div><h2>Item not found</h2><p class="who">This item was removed from the list. Please inform your manager.</p>`; return; }
+  const q = Number(it.qty), who_ = `<p class="who" style="margin-top:6px">Taking as <b>${esc(me.email)}</b> · <a href="#" onclick="changeName();return false" style="color:var(--muted)">not you?</a></p>`;
   if (q <= 0){
     const r = openReqFor(it.id);
     box.innerHTML = `<div class="big">${esc(it.icon||"🧴")}</div><h2>${esc(it.name)}</h2>
       <p class="who" style="color:var(--out);margin:8px 0">❗ Out of stock (0 ${esc(it.unit)})</p>
-      <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">
-        ${r ? `<p class="who">Restock already ${esc(r.status.toLowerCase())}.</p>` : `<button class="pink go" onclick="closeModal('takeModal');openReq('${it.id}')">🔔 Request restock</button>`}
-        <button class="ghost" onclick="closeModal('takeModal')">Close</button></div>`;
+      ${r ? `<p class="who">Restock already ${esc(r.status.toLowerCase())}. ✅</p>` : `<button class="pink go" onclick="openReq('${it.id}')">🔔 Request restock</button>`}
+      ${closeNote}`;
     return;
   }
   takeN = Math.min(Math.max(1, takeN), q);
   box.innerHTML = `<div class="big">${esc(it.icon||"🧴")}</div><h2>${esc(it.name)}</h2>
-    <p class="who">In stock: <b>${q} ${esc(it.unit)}</b> · taking as <b>${esc(me.email)}</b></p>
+    <p class="who">In stock: <b>${q} ${esc(it.unit)}</b></p>
     <div class="qty"><button onclick="takeStep(-1)">−</button><div class="val">${takeN}<small>${esc(it.unit)}</small></div><button onclick="takeStep(1)">+</button></div>
     <button class="primary go" onclick="confirmTake()">✅ Take ${takeN}</button>
-    <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal('takeModal')">Cancel</button>`;
+    ${who_}`;
 }
 function takeStep(d){ takeN += d; drawTake(); }
 async function confirmTake(){
+  if (takeBusy) return; takeBusy = true;                    // stops double taps
   const it = items.find(x => x.id===takeId), n = takeN, left = Math.max(0, Number(it.qty) - n);
   const box = document.getElementById("takeBox");
   box.innerHTML = `<div class="big">⏳</div><p class="who">Saving…</p>`;
   await changeQty(it.id, left, "Taken (QR scan)");
-  const now = items.find(x => x.id===takeId) || it, s = status(now), r = openReqFor(now.id);
-  box.innerHTML = `<div class="big">✅</div><h2>Took ${n} ${esc(it.unit)}</h2>
-    <p class="who">${esc(it.name)} · <b>${Number(now.qty)}</b> left</p>
+  lastTake = { id: it.id, n, at: Date.now() };
+  takeBusy = false;
+  drawDone();
+}
+function drawDone(){
+  const it = items.find(x => x.id===lastTake.id); if (!it) return;
+  const s = status(it), r = openReqFor(it.id), undoOk = Date.now() - lastTake.at < 60000;
+  document.getElementById("takeBox").innerHTML = `<div class="big">✅</div><h2>Took ${lastTake.n} ${esc(it.unit)}</h2>
+    <p class="who">${esc(it.name)} · <b>${Number(it.qty)}</b> left</p>
     ${s!=="ok" && !r ? `<p class="who" style="color:var(--low);margin-top:8px">${s==="out"?"Now OUT of stock":"Running low"}, please request a restock.</p>
-      <button class="pink go" style="margin-top:10px" onclick="closeModal('takeModal');openReq('${now.id}')">🔔 Request restock</button>` : ""}
-    <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal('takeModal')">Done</button>`;
+      <button class="pink go" style="margin-top:10px" onclick="openReq('${it.id}')">🔔 Request restock</button>` : ""}
+    ${undoOk ? `<button class="ghost" style="width:100%;margin-top:10px" onclick="undoTake()">↩️ Undo (wrong item / wrong amount)</button>` : ""}
+    ${closeNote}`;
+  if (undoOk) setTimeout(() => { if (lastTake && document.getElementById("takeBox").innerText.includes("Undo")) drawDone(); }, 60000 - (Date.now()-lastTake.at) + 50);
+}
+async function undoTake(){
+  if (!lastTake || takeBusy) return; takeBusy = true;
+  const it = items.find(x => x.id===lastTake.id);
+  await changeQty(it.id, Number(it.qty) + lastTake.n, "Undo QR take");
+  lastTake = null; takeBusy = false; takeN = 1;
+  toast("Undone. Stock put back."); drawTake();
 }
 
 /* ---- QR label sheet ---- */
@@ -709,7 +725,7 @@ function weekStart(d){ const x = new Date(d); const day = x.getDay(); x.setHours
 function checkWash(){
   const now = new Date(), day = now.getDay();
   if (washSnoozed || ![1,2,3].includes(day)) return;
-  if (TAKE_ID && !takeShown) return;
+  if (TAKE_ID) return;   // never pop up on the take-only screen
   if (!items.some(i => /cloth/i.test(i.name))) return;
   if (lastWash && new Date(lastWash.at) >= weekStart(now)) return;
   if (document.querySelector(".modal.show")) return;
