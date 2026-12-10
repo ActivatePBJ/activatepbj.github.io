@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cleaning Supplies · Activate PBJ</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root{
+    --navy:#0b1033; --navy2:#141a4d; --card:#171d55; --line:rgba(255,255,255,.09);
+    --blue:#2f6bff; --purple:#7b3fe4; --pink:#ff3d9a;
+    --ok:#22c55e; --low:#f59e0b; --out:#ef4444;
+    --text:#eef1ff; --muted:#a9b0d6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--navy);color:var(--text);min-height:100vh}
+  button,input,select,textarea{font:inherit;color:inherit}
+  button{cursor:pointer;border:0;border-radius:10px;padding:9px 14px;font-weight:600;background:#262e74}
+  button:hover{filter:brightness(1.15)}
+  .primary{background:linear-gradient(90deg,var(--blue),var(--purple))}
+  .pink{background:linear-gradient(90deg,var(--purple),var(--pink))}
+  .ghost{background:transparent;border:1px solid var(--line)}
+  .danger{background:#5b1a2a}
+  input,select,textarea{width:100%;background:#0f1442;border:1px solid var(--line);border-radius:10px;padding:10px 12px;outline:none}
+  input:focus,select:focus,textarea:focus{border-color:var(--blue)}
+  label{font-size:13px;color:var(--muted);display:block;margin:10px 0 4px}
+
+  .top{position:sticky;top:0;z-index:5;background:rgba(11,16,51,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .bar{max-width:1000px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:10px}
+  .bar a{color:var(--muted);text-decoration:none;font-size:14px}
+  .title{font-weight:800;font-size:18px;flex:1}
+  .title span{background:linear-gradient(90deg,var(--blue),var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .who{font-size:12px;color:var(--muted)}
+  .tabs{max-width:1000px;margin:0 auto;padding:0 16px 10px;display:flex;gap:6px}
+  .tab{background:transparent;border:1px solid var(--line);font-size:14px}
+  .tab.on{background:linear-gradient(90deg,var(--blue),var(--purple));border-color:transparent}
+  .tab .n{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:99px;background:var(--pink);font-size:12px}
+
+  main{max-width:1000px;margin:0 auto;padding:16px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;cursor:pointer}
+  .stat b{display:block;font-size:24px}
+  .stat small{color:var(--muted);font-size:12px}
+  .stat.low b{color:var(--low)} .stat.out b{color:var(--out)} .stat.req b{color:var(--pink)}
+  .tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .tools input{flex:1;min-width:160px}
+  .tools select{width:auto}
+
+  .list{display:flex;flex-direction:column;gap:8px}
+  .item{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--ok);border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}
+  .item.low{border-left-color:var(--low)} .item.out{border-left-color:var(--out)}
+  .name{font-weight:700}
+  .meta{font-size:12px;color:var(--muted);margin-top:3px}
+  .badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;margin-left:6px;vertical-align:middle}
+  .b-ok{background:rgba(34,197,94,.15);color:var(--ok)} .b-low{background:rgba(245,158,11,.15);color:var(--low)}
+  .b-out{background:rgba(239,68,68,.15);color:var(--out)} .b-req{background:rgba(255,61,154,.15);color:var(--pink)}
+  .qty{display:flex;align-items:center;gap:6px}
+  .qty button{width:38px;height:38px;padding:0;font-size:20px;border-radius:10px}
+  .qty .val{min-width:58px;text-align:center;font-weight:800;font-size:18px}
+  .qty .val small{display:block;font-size:11px;color:var(--muted);font-weight:500}
+  .actions{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}
+  .actions button{font-size:13px;padding:7px 11px}
+
+  .req{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:8px}
+  .steps{display:flex;gap:4px;margin:8px 0}
+  .steps span{flex:1;text-align:center;font-size:11px;padding:4px;border-radius:6px;background:#0f1442;color:var(--muted)}
+  .steps span.on{background:linear-gradient(90deg,var(--purple),var(--pink));color:#fff}
+  h3{font-size:14px;color:var(--muted);margin:16px 0 8px;text-transform:uppercase;letter-spacing:.06em}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600}
+  .plus{color:var(--ok)} .minus{color:var(--out)}
+  .empty{color:var(--muted);text-align:center;padding:30px}
+
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:16px;z-index:20}
+  .modal.show{display:flex}
+  .box{background:var(--navy2);border:1px solid var(--line);border-radius:16px;padding:20px;width:100%;max-width:420px;max-height:90vh;overflow:auto}
+  .box h2{font-size:18px;margin-bottom:6px}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+  .login{max-width:380px;margin:60px auto;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}
+  .err{color:var(--out);font-size:13px;margin-top:8px;min-height:18px}
+  .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#262e74;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:.25s;pointer-events:none;z-index:30}
+  .toast.show{opacity:1}
+  .demo{background:rgba(245,158,11,.15);color:var(--low);text-align:center;font-size:12px;padding:6px}
+  .hidden{display:none!important}
+  @media(max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}.title{font-size:16px}}
+</style>
+</head>
+<body>
+
+<!-- =========================================================
+     SETUP: paste the SAME Supabase URL + anon key used by the
+     Billing app (Supabase > Project Settings > API).
+     Leave empty to try the page in DEMO mode (saves on this device only).
+     ========================================================= -->
+<script>
+  const SUPABASE_URL = "https://eeuhwjqotwvjkedbydgp.supabase.co/rest/v1/";
+  const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVldWh3anFvdHd2amtlZGJ5ZGdwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODczODQ5NzMsImV4cCI6MjEwMjk2MDk3M30.-KyRqTHv9AK2T6hSWdyPkKfHjKIxcHrB-3kq5PfVAzE";
+</script>
+
+<div id="demoBanner" class="demo hidden">DEMO MODE — data saves on this device only. Add Supabase keys to go live.</div>
+
+<!-- Login -->
+<section id="loginView" class="hidden">
+  <div class="login">
+    <div class="title" style="margin-bottom:6px"><span>Cleaning Supplies</span></div>
+    <div class="who">Log in with your Activate work email (same as Billing).</div>
+    <label>Email</label><input id="lgEmail" type="email" autocomplete="username">
+    <label>Password</label><input id="lgPass" type="password" autocomplete="current-password">
+    <button class="primary" style="width:100%;margin-top:16px" onclick="doLogin()">Log in</button>
+    <div class="err" id="lgErr"></div>
+    <div style="text-align:center;margin-top:8px"><a href="../" style="color:var(--muted);font-size:13px">← Back to Hub</a></div>
+  </div>
+</section>
+
+<!-- App -->
+<section id="appView" class="hidden">
+  <div class="top">
+    <div class="bar">
+      <a href="../">← Hub</a>
+      <div class="title">🧽 <span>Cleaning Supplies</span></div>
+      <div class="who" id="whoAmI"></div>
+      <button class="ghost" style="padding:6px 10px;font-size:12px" onclick="doLogout()">Log out</button>
+    </div>
+    <div class="tabs">
+      <button class="tab on" data-tab="stock">Stock</button>
+      <button class="tab" data-tab="follow">Follow-up <span class="n hidden" id="reqCount">0</span></button>
+      <button class="tab" data-tab="history">History</button>
+    </div>
+  </div>
+
+  <main>
+    <!-- STOCK -->
+    <div id="tab-stock">
+      <div class="stats">
+        <div class="stat" onclick="setFilter('all')"><b id="sTotal">0</b><small>Items</small></div>
+        <div class="stat low" onclick="setFilter('low')"><b id="sLow">0</b><small>Running low</small></div>
+        <div class="stat out" onclick="setFilter('out')"><b id="sOut">0</b><small>Out of stock</small></div>
+        <div class="stat req" onclick="showTab('follow')"><b id="sReq">0</b><small>Restock open</small></div>
+      </div>
+      <div class="tools">
+        <input id="search" placeholder="Search item…" oninput="renderStock()">
+        <select id="filter" onchange="renderStock()">
+          <option value="all">All</option>
+          <option value="need">Low + Out</option>
+          <option value="low">Running low</option>
+          <option value="out">Out of stock</option>
+        </select>
+        <select id="catFilter" onchange="renderStock()"><option value="">All categories</option></select>
+        <button class="primary" onclick="openItem()">+ Add item</button>
+        <button class="ghost" onclick="shareLow()">📋 Copy low list</button>
+      </div>
+      <div class="list" id="stockList"></div>
+    </div>
+
+    <!-- FOLLOW-UP -->
+    <div id="tab-follow" class="hidden">
+      <div class="who" style="margin-bottom:10px">Flow: <b>Requested</b> → <b>Ordered</b> → <b>Received</b> (stock is added automatically when received).</div>
+      <div id="reqOpen"></div>
+      <h3>Completed (last 30)</h3>
+      <div id="reqDone"></div>
+    </div>
+
+    <!-- HISTORY -->
+    <div id="tab-history" class="hidden">
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>When</th><th>Item</th><th>Action</th><th>Change</th><th>Stock after</th><th>By</th></tr></thead>
+          <tbody id="logBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+</section>
+
+<!-- Item modal -->
+<div class="modal" id="itemModal">
+  <div class="box">
+    <h2 id="itemTitle">Add item</h2>
+    <label>Item name *</label><input id="fName">
+    <div class="row2">
+      <div><label>Category</label><input id="fCat" list="catList" placeholder="e.g. Chemicals"></div>
+      <div><label>Unit</label><input id="fUnit" placeholder="bottle / pack / pcs"></div>
+    </div>
+    <datalist id="catList"></datalist>
+    <div class="row2">
+      <div><label>In stock now</label><input id="fQty" type="number" min="0" step="1"></div>
+      <div><label>Alert when at or below</label><input id="fMin" type="number" min="0" step="1"></div>
+    </div>
+    <label>Location</label><input id="fLoc" placeholder="e.g. Store room, Toilet cabinet">
+    <label>Notes (supplier, brand…)</label><textarea id="fNotes" rows="2"></textarea>
+    <div class="btns">
+      <button class="danger hidden" id="delBtn" onclick="deleteItem()">Delete</button>
+      <span style="flex:1"></span>
+      <button class="ghost" onclick="closeModal('itemModal')">Cancel</button>
+      <button class="primary" onclick="saveItem()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Restock request modal -->
+<div class="modal" id="reqModal">
+  <div class="box">
+    <h2>Request restock</h2>
+    <div class="who" id="reqItemName"></div>
+    <label>Quantity needed</label><input id="rQty" type="number" min="1" step="1">
+    <label>Note (optional)</label><input id="rNote" placeholder="e.g. urgent, weekend booking">
+    <div class="btns">
+      <button class="ghost" onclick="closeModal('reqModal')">Cancel</button>
+      <button class="pink" onclick="saveRequest()">Send request</button>
+    </div>
+  </div>
+</div>
+
+<!-- Receive modal -->
+<div class="modal" id="rcvModal">
+  <div class="box">
+    <h2>Mark as received</h2>
+    <div class="who" id="rcvItemName"></div>
+    <label>Quantity received (added to stock)</label><input id="rcvQty" type="number" min="0" step="1">
+    <div class="btns">
+      <button class="ghost" onclick="closeModal('rcvModal')">Cancel</button>
+      <button class="primary" onclick="confirmReceive()">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ---------------- Data layer ---------------- */
+const LIVE = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
+const sb = LIVE ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+let me = { email: "" };
+let items = [], requests = [], logs = [];
+let editingId = null, reqItemId = null, rcvReqId = null;
+
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+const nowISO = () => new Date().toISOString();
+
+const Demo = {
+  load(k, d){ try { return JSON.parse(localStorage.getItem("cln_"+k)) ?? d; } catch(e){ return d; } },
+  save(k, v){ try { localStorage.setItem("cln_"+k, JSON.stringify(v)); } catch(e){} },
+  seed(){
+    if (this.load("items", null)) return;
+    const s = [["Floor cleaner","Chemicals","bottle",3,2],["Disinfectant spray","Chemicals","bottle",2,3],
+      ["Glass cleaner","Chemicals","bottle",4,2],["Hand soap refill","Toilet","bottle",0,2],
+      ["Toilet roll","Toilet","roll",20,12],["Garbage bag (large)","Bags","roll",1,3],
+      ["Microfiber cloth","Tools","pcs",15,10],["Mop head","Tools","pcs",2,2],["Rubber gloves","Safety","pair",6,4]];
+    this.save("items", s.map(r => ({id:uid(),name:r[0],category:r[1],unit:r[2],qty:r[3],min_qty:r[4],location:"Store room",notes:"",updated_at:nowISO(),updated_by:"demo"})));
+    this.save("requests", []); this.save("log", []);
+  }
+};
+
+const DB = {
+  async fetchAll(){
+    if (!LIVE){
+      items = Demo.load("items", []); requests = Demo.load("requests", []); logs = Demo.load("log", []);
+      return;
+    }
+    const [a,b,c] = await Promise.all([
+      sb.from("cleaning_items").select("*").order("category").order("name"),
+      sb.from("cleaning_requests").select("*").order("requested_at",{ascending:false}).limit(200),
+      sb.from("cleaning_log").select("*").order("at",{ascending:false}).limit(200)
+    ]);
+    if (a.error || b.error || c.error) throw (a.error || b.error || c.error);
+    items = a.data; requests = b.data; logs = c.data;
+  },
+  async saveItem(row){
+    row.updated_at = nowISO(); row.updated_by = me.email;
+    if (!LIVE){
+      const list = Demo.load("items", []);
+      if (row.id){ const i = list.findIndex(x=>x.id===row.id); list[i] = {...list[i], ...row}; }
+      else { row.id = uid(); list.push(row); }
+      Demo.save("items", list); return row;
+    }
+    const q = row.id ? sb.from("cleaning_items").update(row).eq("id", row.id).select().single()
+                     : sb.from("cleaning_items").insert(row).select().single();
+    const { data, error } = await q; if (error) throw error; return data;
+  },
+  async deleteItem(id){
+    if (!LIVE){ Demo.save("items", Demo.load("items",[]).filter(x=>x.id!==id)); return; }
+    const { error, count } = await sb.from("cleaning_items").delete({count:"exact"}).eq("id", id);
+    if (error) throw error;
+    if (count === 0) throw new Error("Only managers can delete items.");
+  },
+  async addRequest(row){
+    row.requested_by = me.email; row.requested_at = nowISO(); row.updated_by = me.email; row.updated_at = nowISO(); row.status = "Requested";
+    if (!LIVE){ row.id = uid(); const l = Demo.load("requests",[]); l.unshift(row); Demo.save("requests", l); return; }
+    const { error } = await sb.from("cleaning_requests").insert(row); if (error) throw error;
+  },
+  async updateRequest(id, patch){
+    patch.updated_by = me.email; patch.updated_at = nowISO();
+    if (!LIVE){ const l = Demo.load("requests",[]); const i = l.findIndex(x=>x.id===id); l[i] = {...l[i], ...patch}; Demo.save("requests", l); return; }
+    const { error } = await sb.from("cleaning_requests").update(patch).eq("id", id); if (error) throw error;
+  },
+  async log(row){
+    row.by_email = me.email; row.at = nowISO();
+    if (!LIVE){ const l = Demo.load("log",[]); l.unshift(row); Demo.save("log", l.slice(0,300)); return; }
+    const { error } = await sb.from("cleaning_log").insert(row); if (error) console.warn(error);
+  }
+};
+
+/* ---------------- Auth ---------------- */
+async function start(){
+  if (!LIVE){
+    Demo.seed(); me.email = "demo@activate";
+    document.getElementById("demoBanner").classList.remove("hidden");
+    return enterApp();
+  }
+  const { data } = await sb.auth.getSession();
+  if (data.session){ me.email = data.session.user.email; enterApp(); }
+  else show("loginView");
+}
+async function doLogin(){
+  const email = val("lgEmail").trim(), password = val("lgPass");
+  const err = document.getElementById("lgErr"); err.textContent = "";
+  const { data, error } = await sb.auth.signInWithPassword({ email, password });
+  if (error){ err.textContent = "Login failed: " + error.message; return; }
+  me.email = data.user.email; enterApp();
+}
+async function doLogout(){ if (LIVE) await sb.auth.signOut(); location.reload(); }
+function show(id){ ["loginView","appView"].forEach(v => document.getElementById(v).classList.toggle("hidden", v!==id)); }
+
+async function enterApp(){
+  show("appView");
+  document.getElementById("whoAmI").textContent = me.email.split("@")[0];
+  await refresh();
+  setInterval(refresh, 60000);
+}
+async function refresh(){
+  try { await DB.fetchAll(); renderAll(); }
+  catch(e){ toast("Could not load: " + (e.message||e)); }
+}
+
+/* ---------------- Helpers ---------------- */
+const val = id => document.getElementById(id).value;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const status = it => Number(it.qty) <= 0 ? "out" : Number(it.qty) <= Number(it.min_qty) ? "low" : "ok";
+const openReqFor = id => requests.find(r => r.item_id===id && (r.status==="Requested"||r.status==="Ordered"));
+const fmt = iso => iso ? new Date(iso).toLocaleString("en-MY",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}) : "";
+const who = e => (e||"").split("@")[0];
+function toast(m){ const t = document.getElementById("toast"); t.textContent = m; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(()=>t.classList.remove("show"), 2600); }
+function openModal(id){ document.getElementById(id).classList.add("show"); }
+function closeModal(id){ document.getElementById(id).classList.remove("show"); }
+
+/* ---------------- Tabs ---------------- */
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+function showTab(t){
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab===t));
+  ["stock","follow","history"].forEach(x => document.getElementById("tab-"+x).classList.toggle("hidden", x!==t));
+}
+function setFilter(f){ document.getElementById("filter").value = f; showTab("stock"); renderStock(); }
+
+/* ---------------- Render ---------------- */
+function renderAll(){
+  const cats = [...new Set(items.map(i => i.category).filter(Boolean))].sort();
+  const cf = document.getElementById("catFilter"), keep = cf.value;
+  cf.innerHTML = '<option value="">All categories</option>' + cats.map(c => `<option>${esc(c)}</option>`).join("");
+  cf.value = keep;
+  document.getElementById("catList").innerHTML = cats.map(c => `<option value="${esc(c)}">`).join("");
+
+  const open = requests.filter(r => r.status==="Requested"||r.status==="Ordered");
+  document.getElementById("sTotal").textContent = items.length;
+  document.getElementById("sLow").textContent = items.filter(i => status(i)==="low").length;
+  document.getElementById("sOut").textContent = items.filter(i => status(i)==="out").length;
+  document.getElementById("sReq").textContent = open.length;
+  const rc = document.getElementById("reqCount"); rc.textContent = open.length; rc.classList.toggle("hidden", !open.length);
+
+  renderStock(); renderRequests(); renderLog();
+}
+
+function renderStock(){
+  const q = val("search").toLowerCase(), f = val("filter"), c = val("catFilter");
+  const order = {out:0, low:1, ok:2};
+  const list = items
+    .filter(i => !q || (i.name+" "+i.category+" "+(i.location||"")).toLowerCase().includes(q))
+    .filter(i => !c || i.category===c)
+    .filter(i => f==="all" || (f==="need" ? status(i)!=="ok" : status(i)===f))
+    .sort((a,b) => order[status(a)]-order[status(b)] || a.name.localeCompare(b.name));
+  const el = document.getElementById("stockList");
+  if (!list.length){ el.innerHTML = '<div class="empty">No items here.</div>'; return; }
+  el.innerHTML = list.map(i => {
+    const s = status(i), r = openReqFor(i.id);
+    const badge = s==="out" ? '<span class="badge b-out">OUT</span>' : s==="low" ? '<span class="badge b-low">LOW</span>' : '<span class="badge b-ok">OK</span>';
+    const rb = r ? `<span class="badge b-req">${esc(r.status)}</span>` : "";
+    return `<div class="item ${s}">
+      <div>
+        <div class="name">${esc(i.name)}${badge}${rb}</div>
+        <div class="meta">${esc(i.category)} · ${esc(i.location||"-")} · alert at ${Number(i.min_qty)} · updated ${fmt(i.updated_at)} by ${esc(who(i.updated_by))}</div>
+      </div>
+      <div class="qty">
+        <button onclick="adjust('${i.id}',-1)" title="Used 1">−</button>
+        <div class="val">${Number(i.qty)}<small>${esc(i.unit)}</small></div>
+        <button onclick="adjust('${i.id}',1)" title="Add 1">+</button>
+      </div>
+      <div class="actions">
+        <button class="ghost" onclick="setCount('${i.id}')">✏️ Set count</button>
+        ${r ? "" : `<button class="pink" onclick="openReq('${i.id}')">🔔 Request restock</button>`}
+        <button class="ghost" onclick="openItem('${i.id}')">⚙️ Edit</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function renderRequests(){
+  const steps = ["Requested","Ordered","Received"];
+  const card = r => {
+    const idx = steps.indexOf(r.status);
+    const bar = r.status==="Cancelled" ? '<div class="steps"><span>Cancelled</span></div>'
+      : `<div class="steps">${steps.map((s,k)=>`<span class="${k<=idx?"on":""}">${s}</span>`).join("")}</div>`;
+    let btns = "";
+    if (r.status==="Requested") btns = `<button class="primary" onclick="markOrdered('${r.id}')">Mark ordered</button> <button class="ghost" onclick="openReceive('${r.id}')">Received</button> <button class="ghost" onclick="cancelReq('${r.id}')">Cancel</button>`;
+    if (r.status==="Ordered")   btns = `<button class="primary" onclick="openReceive('${r.id}')">Mark received</button> <button class="ghost" onclick="cancelReq('${r.id}')">Cancel</button>`;
+    return `<div class="req">
+      <div class="name">${esc(r.item_name)} <span class="who">× ${r.qty_needed ?? "-"}</span></div>
+      <div class="meta">Requested by ${esc(who(r.requested_by))} · ${fmt(r.requested_at)}${r.note?` · “${esc(r.note)}”`:""}${r.status!=="Requested"?` · last update ${esc(who(r.updated_by))} ${fmt(r.updated_at)}`:""}</div>
+      ${bar}
+      <div class="actions">${btns}</div>
+    </div>`;
+  };
+  const open = requests.filter(r => r.status==="Requested"||r.status==="Ordered");
+  const done = requests.filter(r => r.status==="Received"||r.status==="Cancelled").slice(0,30);
+  document.getElementById("reqOpen").innerHTML = open.length ? open.map(card).join("") : '<div class="empty">Nothing to follow up. 🎉</div>';
+  document.getElementById("reqDone").innerHTML = done.length ? done.map(card).join("") : '<div class="empty">None yet.</div>';
+}
+
+function renderLog(){
+  const b = document.getElementById("logBody");
+  b.innerHTML = logs.length ? logs.map(l => `<tr>
+    <td>${fmt(l.at)}</td><td>${esc(l.item_name)}</td><td>${esc(l.action)}${l.note?` <span class="who">(${esc(l.note)})</span>`:""}</td>
+    <td class="${l.change>0?"plus":l.change<0?"minus":""}">${l.change==null?"":(l.change>0?"+":"")+Number(l.change)}</td>
+    <td>${l.qty_after ?? ""}</td><td>${esc(who(l.by_email))}</td></tr>`).join("")
+    : '<tr><td colspan="6" class="empty">No activity yet.</td></tr>';
+}
+
+/* ---------------- Actions ---------------- */
+async function changeQty(id, newQty, action, note){
+  const it = items.find(x => x.id===id); if (!it) return;
+  newQty = Math.max(0, Number(newQty));
+  const diff = newQty - Number(it.qty);
+  try {
+    const saved = await DB.saveItem({ id, qty:newQty });
+    Object.assign(it, saved);
+    await DB.log({ item_id:id, item_name:it.name, action, change:diff, qty_after:newQty, note:note||null });
+    const s = status(it);
+    if (diff < 0 && s!=="ok" && !openReqFor(id)) toast(`${it.name} is ${s==="out"?"OUT":"running low"} — tap "Request restock".`);
+    await refresh();
+  } catch(e){ toast("Save failed: " + (e.message||e)); }
+}
+function adjust(id, d){ const it = items.find(x=>x.id===id); changeQty(id, Number(it.qty)+d, d<0?"Used":"Added"); }
+function setCount(id){
+  const it = items.find(x=>x.id===id);
+  const v = prompt(`Stock count for "${it.name}" (${it.unit}):`, it.qty);
+  if (v===null || v.trim()==="" || isNaN(v)) return;
+  changeQty(id, Number(v), "Stock count");
+}
+
+function openItem(id){
+  editingId = id || null;
+  const it = id ? items.find(x=>x.id===id) : {name:"",category:"",unit:"pcs",qty:0,min_qty:1,location:"",notes:""};
+  document.getElementById("itemTitle").textContent = id ? "Edit item" : "Add item";
+  document.getElementById("fName").value = it.name; document.getElementById("fCat").value = it.category||"";
+  document.getElementById("fUnit").value = it.unit||""; document.getElementById("fQty").value = it.qty;
+  document.getElementById("fMin").value = it.min_qty; document.getElementById("fLoc").value = it.location||"";
+  document.getElementById("fNotes").value = it.notes||"";
+  document.getElementById("delBtn").classList.toggle("hidden", !id);
+  openModal("itemModal");
+}
+async function saveItem(){
+  const name = val("fName").trim(); if (!name) return toast("Item name is required.");
+  const row = { name, category: val("fCat").trim()||"General", unit: val("fUnit").trim()||"pcs",
+    qty: Math.max(0, Number(val("fQty"))||0), min_qty: Math.max(0, Number(val("fMin"))||0),
+    location: val("fLoc").trim()||null, notes: val("fNotes").trim()||null };
+  const before = editingId ? items.find(x=>x.id===editingId) : null;
+  if (editingId) row.id = editingId;
+  try {
+    const saved = await DB.saveItem(row);
+    const diff = before ? row.qty - Number(before.qty) : row.qty;
+    await DB.log({ item_id:saved.id, item_name:name, action: before ? "Edited item" : "New item", change: diff || null, qty_after: row.qty });
+    closeModal("itemModal"); toast("Saved."); await refresh();
+  } catch(e){ toast("Save failed: " + (e.message||e)); }
+}
+async function deleteItem(){
+  const it = items.find(x=>x.id===editingId);
+  if (!confirm(`Delete "${it.name}"? This removes it from the list.`)) return;
+  try {
+    await DB.deleteItem(editingId);
+    await DB.log({ item_id:editingId, item_name:it.name, action:"Deleted item" });
+    closeModal("itemModal"); toast("Deleted."); await refresh();
+  } catch(e){ toast(e.message||String(e)); }
+}
+
+function openReq(id){
+  reqItemId = id; const it = items.find(x=>x.id===id);
+  document.getElementById("reqItemName").textContent = `${it.name} — now ${it.qty} ${it.unit}, alert at ${it.min_qty}`;
+  document.getElementById("rQty").value = Math.max(1, Number(it.min_qty)*2 - Number(it.qty));
+  document.getElementById("rNote").value = "";
+  openModal("reqModal");
+}
+async function saveRequest(){
+  const it = items.find(x=>x.id===reqItemId);
+  try {
+    await DB.addRequest({ item_id:it.id, item_name:it.name, qty_needed:Number(val("rQty"))||null, note:val("rNote").trim()||null });
+    await DB.log({ item_id:it.id, item_name:it.name, action:"Restock requested", note: val("rQty")+" "+it.unit });
+    closeModal("reqModal"); toast("Restock requested."); await refresh();
+  } catch(e){ toast("Failed: " + (e.message||e)); }
+}
+async function markOrdered(id){
+  const r = requests.find(x=>x.id===id);
+  try { await DB.updateRequest(id,{status:"Ordered"}); await DB.log({item_id:r.item_id,item_name:r.item_name,action:"Restock ordered"}); toast("Marked as ordered."); await refresh(); }
+  catch(e){ toast("Failed: " + (e.message||e)); }
+}
+async function cancelReq(id){
+  const r = requests.find(x=>x.id===id);
+  if (!confirm(`Cancel restock request for "${r.item_name}"?`)) return;
+  try { await DB.updateRequest(id,{status:"Cancelled"}); await DB.log({item_id:r.item_id,item_name:r.item_name,action:"Restock cancelled"}); await refresh(); }
+  catch(e){ toast("Failed: " + (e.message||e)); }
+}
+function openReceive(id){
+  rcvReqId = id; const r = requests.find(x=>x.id===id);
+  document.getElementById("rcvItemName").textContent = r.item_name;
+  document.getElementById("rcvQty").value = r.qty_needed ?? 0;
+  openModal("rcvModal");
+}
+async function confirmReceive(){
+  const r = requests.find(x=>x.id===rcvReqId), n = Math.max(0, Number(val("rcvQty"))||0);
+  try {
+    await DB.updateRequest(r.id, {status:"Received"});
+    const it = items.find(x=>x.id===r.item_id);
+    closeModal("rcvModal");
+    if (it){ await changeQty(it.id, Number(it.qty)+n, "Restock received"); }
+    else { await DB.log({item_name:r.item_name, action:"Restock received", change:n}); await refresh(); }
+    toast("Received — stock updated.");
+  } catch(e){ toast("Failed: " + (e.message||e)); }
+}
+
+function shareLow(){
+  const need = items.filter(i => status(i)!=="ok").sort((a,b)=>a.qty-b.qty);
+  if (!need.length) return toast("Nothing low right now. 👍");
+  const d = new Date().toLocaleDateString("en-MY",{day:"2-digit",month:"short",year:"numeric"});
+  const txt = `*Cleaning supplies — need restock (${d})*\n` + need.map(i => {
+    const r = openReqFor(i.id);
+    return `• ${i.name}: ${i.qty} ${i.unit} left (alert at ${i.min_qty})${status(i)==="out"?" ❗OUT":""}${r?` — ${r.status}`:""}`;
+  }).join("\n");
+  (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject())
+    .then(() => toast("Copied — paste into WhatsApp."))
+    .catch(() => prompt("Copy this list:", txt));
+}
+
+document.querySelectorAll(".modal").forEach(m => m.addEventListener("click", e => { if (e.target===m) m.classList.remove("show"); }));
+document.getElementById("lgPass").addEventListener("keydown", e => { if (e.key==="Enter") doLogin(); });
+start();
+</script>
+</body>
+</html>

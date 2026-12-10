@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Activate PBJ Staff Hub</title>
+<style>
+  :root{
+    --navy:#0b1033; --navy2:#141a4d; --blue:#2f6bff; --purple:#7b3fe4; --pink:#ff3d9a;
+    --text:#eef1ff; --muted:#a9b0d6; --card:#161c52;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    background:radial-gradient(1200px 600px at 10% -10%,#2a1f7a 0%,transparent 60%),
+               radial-gradient(900px 500px at 110% 10%,#5a1650 0%,transparent 55%),var(--navy);
+    color:var(--text);min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:40px 18px;
+  }
+  header{text-align:center;margin-bottom:34px}
+  .brand{font-weight:900;letter-spacing:.18em;font-size:28px;
+    background:linear-gradient(90deg,var(--blue),var(--purple),var(--pink));
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{color:var(--muted);margin-top:6px;font-size:15px}
+  .today{color:var(--muted);font-size:13px;margin-top:4px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px;width:100%;max-width:900px}
+  a.card{
+    display:flex;flex-direction:column;gap:10px;text-decoration:none;color:var(--text);
+    background:linear-gradient(160deg,var(--card),var(--navy2));
+    border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:24px 22px;
+    transition:transform .15s,border-color .15s,box-shadow .15s;position:relative;overflow:hidden;
+  }
+  a.card::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:var(--accent)}
+  a.card:hover{transform:translateY(-3px);border-color:rgba(255,255,255,.22);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+  .icon{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-size:26px;background:var(--accent)}
+  .card h2{font-size:19px}
+  .card p{color:var(--muted);font-size:14px;line-height:1.45}
+  .go{margin-top:auto;font-weight:700;font-size:14px;color:#fff;opacity:.9}
+  footer{margin-top:40px;color:var(--muted);font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">ACTIVATE PBJ</div>
+    <div class="sub">Staff Hub — choose where you want to go</div>
+    <div class="today" id="today"></div>
+  </header>
+
+  <main class="grid">
+    <a class="card" style="--accent:linear-gradient(135deg,#2f6bff,#4fa3ff)" href="https://activatepbj.github.io/Activate-Shift/">
+      <div class="icon">🗓️</div>
+      <h2>Staff Availability</h2>
+      <p>Submit your weekly shift availability.</p>
+      <span class="go">Open →</span>
+    </a>
+    <a class="card" style="--accent:linear-gradient(135deg,#7b3fe4,#a874ff)" href="https://activatepbj.github.io/Account/">
+      <div class="icon">🧾</div>
+      <h2>Billing</h2>
+      <p>Quotations, invoices and receipts.</p>
+      <span class="go">Open →</span>
+    </a>
+    <a class="card" style="--accent:linear-gradient(135deg,#ff3d9a,#ff7a59)" href="./cleaning/">
+      <div class="icon">🧽</div>
+      <h2>Cleaning Supplies</h2>
+      <p>Update stock, flag what's running out, follow up restocking.</p>
+      <span class="go">Open →</span>
+    </a>
+  </main>
+
+  <footer>Activate Games Kuala Lumpur · Pavilion Bukit Jalil</footer>
+
+<script>
+  document.getElementById('today').textContent =
+    new Date().toLocaleDateString('en-MY',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+</script>
+</body>
+</html>
